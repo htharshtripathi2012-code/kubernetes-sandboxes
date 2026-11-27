@@ -26,51 +26,13 @@ data:
     set -g pane-active-border-style "fg=#83C092"
     set -g message-style "bg=#3D484D,fg=#D3C6AA"
     set -g mode-style "bg=#7FBBB3,fg=#2D353B"
-  sshd_config: |
-    Port 22
-    PermitRootLogin prohibit-password
-    PubkeyAuthentication yes
-    PasswordAuthentication no
-    KbdInteractiveAuthentication no
-    PermitEmptyPasswords no
-    AuthenticationMethods publickey
-    AuthorizedKeysFile /etc/ssh/authorized_keys/authorized_keys
-    HostKey /workspace/.ssh_host_ed25519_key
-    AllowUsers root
-    X11Forwarding no
   start.sh: |
     #!/usr/bin/env bash
     set -euo pipefail
-    if [[ ! -s /etc/ssh/authorized_keys/authorized_keys ]]; then
-      echo "Missing SSH public keys in /etc/ssh/authorized_keys/authorized_keys" >&2
-      exit 1
-    fi
     if [[ ! -e /root/.tmux.conf ]]; then
       cp /etc/sandbox-config/tmux.conf /root/.tmux.conf
     fi
-    printf 'root:%s\n' "$(openssl rand -hex 32)" | chpasswd
-    mkdir -p /run/sshd
-    if [[ ! -s /workspace/.ssh_host_ed25519_key ]]; then
-      ssh-keygen -q -t ed25519 -N '' -f /workspace/.ssh_host_ed25519_key
-    fi
-    /usr/sbin/sshd -t -f /etc/sandbox-config/sshd_config
-    ttyd -W -p 7681 bash --rcfile /etc/sandbox-config/bashrc -i &
-    ttyd_pid=$!
-    /usr/sbin/sshd -D -e -f /etc/sandbox-config/sshd_config &
-    sshd_pid=$!
-    cleanup() {
-      kill "$ttyd_pid" "$sshd_pid" 2>/dev/null || true
-      wait "$ttyd_pid" 2>/dev/null || true
-      wait "$sshd_pid" 2>/dev/null || true
-    }
-    trap cleanup TERM INT
-    if wait -n "$ttyd_pid" "$sshd_pid"; then
-      status=0
-    else
-      status=$?
-    fi
-    cleanup
-    exit "$status"
+    exec ttyd -W -p 7681 bash --rcfile /etc/sandbox-config/bashrc -i
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -140,43 +102,30 @@ spec:
         app: linux-sandbox-alpine
     spec:
       containers:
-      - name: ttyd
-        image: alpine:latest
-        command: ["/bin/sh", "-ec"]
-        args:
-        - |
-          apk add --no-cache ttyd bash vim neovim micro tmux openssh-server openssl shadow
-          exec bash /etc/sandbox-config/start.sh
-        ports:
         - name: ttyd
-          containerPort: 7681
-          protocol: TCP
-        - name: ssh
-          containerPort: 22
-          protocol: TCP
-        volumeMounts:
-        - mountPath: /etc/sandbox-config
-          name: terminal-config
-          readOnly: true
-        - mountPath: /etc/ssh/authorized_keys
-          name: ssh-authorized-keys
-          readOnly: true
-        - mountPath: /workspace
-          name: storage
+          image: alpine:latest
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              apk add --no-cache ttyd bash vim neovim micro tmux
+              exec bash /etc/sandbox-config/start.sh
+          ports:
+            - name: ttyd
+              containerPort: 7681
+              protocol: TCP
+          volumeMounts:
+            - mountPath: /etc/sandbox-config
+              name: terminal-config
+              readOnly: true
+            - mountPath: /workspace
+              name: storage
       volumes:
-      - name: terminal-config
-        configMap:
-          name: sandbox-terminal-config
-      - name: ssh-authorized-keys
-        secret:
-          secretName: sandbox-ssh-authorized-keys
-          items:
-          - key: authorized_keys
-            path: authorized_keys
-          defaultMode: 0444
-      - name: storage
-        persistentVolumeClaim:
-          claimName: alpine-pvc
+        - name: terminal-config
+          configMap:
+            name: sandbox-terminal-config
+        - name: storage
+          persistentVolumeClaim:
+            claimName: alpine-pvc
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -194,49 +143,36 @@ spec:
         app: python-sandbox
     spec:
       containers:
-      - name: ttyd
-        image: python:3.11-slim
-        imagePullPolicy: IfNotPresent
-        command: ["/bin/bash", "-c"]
-        args:
-        - |
-          set -e
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl wget git vim neovim micro tmux openssh-server openssl passwd
-          rm -rf /var/lib/apt/lists/*
-          wget -O /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64
-          chmod +x /usr/local/bin/ttyd
-          exec bash /etc/sandbox-config/start.sh
-        ports:
         - name: ttyd
-          containerPort: 7681
-          protocol: TCP
-        - name: ssh
-          containerPort: 22
-          protocol: TCP
-        volumeMounts:
-        - mountPath: /etc/sandbox-config
-          name: terminal-config
-          readOnly: true
-        - mountPath: /etc/ssh/authorized_keys
-          name: ssh-authorized-keys
-          readOnly: true
-        - mountPath: /workspace
-          name: storage
+          image: python:3.11-slim
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -e
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl wget git vim neovim micro tmux
+              rm -rf /var/lib/apt/lists/*
+              wget -O /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64
+              chmod +x /usr/local/bin/ttyd
+              exec bash /etc/sandbox-config/start.sh
+          ports:
+            - name: ttyd
+              containerPort: 7681
+              protocol: TCP
+          volumeMounts:
+            - mountPath: /etc/sandbox-config
+              name: terminal-config
+              readOnly: true
+            - mountPath: /workspace
+              name: storage
       volumes:
-      - name: terminal-config
-        configMap:
-          name: sandbox-terminal-config
-      - name: ssh-authorized-keys
-        secret:
-          secretName: sandbox-ssh-authorized-keys
-          items:
-          - key: authorized_keys
-            path: authorized_keys
-          defaultMode: 0444
-      - name: storage
-        persistentVolumeClaim:
-          claimName: python-pvc
+        - name: terminal-config
+          configMap:
+            name: sandbox-terminal-config
+        - name: storage
+          persistentVolumeClaim:
+            claimName: python-pvc
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -254,49 +190,36 @@ spec:
         app: cpp-sandbox
     spec:
       containers:
-      - name: ttyd
-        image: gcc:latest
-        imagePullPolicy: Always
-        command: ["/bin/bash", "-c"]
-        args:
-        - |
-          set -e
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl wget git make vim neovim micro tmux openssh-server openssl passwd
-          rm -rf /var/lib/apt/lists/*
-          wget -O /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64
-          chmod +x /usr/local/bin/ttyd
-          exec bash /etc/sandbox-config/start.sh
-        ports:
         - name: ttyd
-          containerPort: 7681
-          protocol: TCP
-        - name: ssh
-          containerPort: 22
-          protocol: TCP
-        volumeMounts:
-        - mountPath: /etc/sandbox-config
-          name: terminal-config
-          readOnly: true
-        - mountPath: /etc/ssh/authorized_keys
-          name: ssh-authorized-keys
-          readOnly: true
-        - mountPath: /workspace
-          name: storage
+          image: gcc:latest
+          imagePullPolicy: Always
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -e
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl wget git make vim neovim micro tmux
+              rm -rf /var/lib/apt/lists/*
+              wget -O /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64
+              chmod +x /usr/local/bin/ttyd
+              exec bash /etc/sandbox-config/start.sh
+          ports:
+            - name: ttyd
+              containerPort: 7681
+              protocol: TCP
+          volumeMounts:
+            - mountPath: /etc/sandbox-config
+              name: terminal-config
+              readOnly: true
+            - mountPath: /workspace
+              name: storage
       volumes:
-      - name: terminal-config
-        configMap:
-          name: sandbox-terminal-config
-      - name: ssh-authorized-keys
-        secret:
-          secretName: sandbox-ssh-authorized-keys
-          items:
-          - key: authorized_keys
-            path: authorized_keys
-          defaultMode: 0444
-      - name: storage
-        persistentVolumeClaim:
-          claimName: cpp-pvc
+        - name: terminal-config
+          configMap:
+            name: sandbox-terminal-config
+        - name: storage
+          persistentVolumeClaim:
+            claimName: cpp-pvc
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -314,49 +237,36 @@ spec:
         app: linux-sandbox-debian
     spec:
       containers:
-      - name: ttyd
-        image: debian:stable-slim
-        imagePullPolicy: IfNotPresent
-        command: ["/bin/bash", "-c"]
-        args:
-        - |
-          set -e
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl wget git vim neovim micro tmux openssh-server openssl passwd
-          rm -rf /var/lib/apt/lists/*
-          wget -O /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64
-          chmod +x /usr/local/bin/ttyd
-          exec bash /etc/sandbox-config/start.sh
-        ports:
         - name: ttyd
-          containerPort: 7681
-          protocol: TCP
-        - name: ssh
-          containerPort: 22
-          protocol: TCP
-        volumeMounts:
-        - mountPath: /etc/sandbox-config
-          name: terminal-config
-          readOnly: true
-        - mountPath: /etc/ssh/authorized_keys
-          name: ssh-authorized-keys
-          readOnly: true
-        - mountPath: /workspace
-          name: storage
+          image: debian:stable-slim
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -e
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl wget git vim neovim micro tmux
+              rm -rf /var/lib/apt/lists/*
+              wget -O /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64
+              chmod +x /usr/local/bin/ttyd
+              exec bash /etc/sandbox-config/start.sh
+          ports:
+            - name: ttyd
+              containerPort: 7681
+              protocol: TCP
+          volumeMounts:
+            - mountPath: /etc/sandbox-config
+              name: terminal-config
+              readOnly: true
+            - mountPath: /workspace
+              name: storage
       volumes:
-      - name: terminal-config
-        configMap:
-          name: sandbox-terminal-config
-      - name: ssh-authorized-keys
-        secret:
-          secretName: sandbox-ssh-authorized-keys
-          items:
-          - key: authorized_keys
-            path: authorized_keys
-          defaultMode: 0444
-      - name: storage
-        persistentVolumeClaim:
-          claimName: debian-pvc
+        - name: terminal-config
+          configMap:
+            name: sandbox-terminal-config
+        - name: storage
+          persistentVolumeClaim:
+            claimName: debian-pvc
 ---
 apiVersion: v1
 kind: Service
@@ -368,14 +278,10 @@ spec:
   selector:
     app: linux-sandbox-alpine
   ports:
-  - name: ttyd
-    port: 7681
-    targetPort: 7681
-    nodePort: 30081
-  - name: ssh
-    port: 22
-    targetPort: 22
-    nodePort: 30022
+    - name: ttyd
+      port: 7681
+      targetPort: 7681
+      nodePort: 30081
 ---
 apiVersion: v1
 kind: Service
@@ -387,14 +293,10 @@ spec:
   selector:
     app: python-sandbox
   ports:
-  - name: ttyd
-    port: 7681
-    targetPort: 7681
-    nodePort: 30085
-  - name: ssh
-    port: 22
-    targetPort: 22
-    nodePort: 30023
+    - name: ttyd
+      port: 7681
+      targetPort: 7681
+      nodePort: 30085
 ---
 apiVersion: v1
 kind: Service
@@ -406,14 +308,10 @@ spec:
   selector:
     app: cpp-sandbox
   ports:
-  - name: ttyd
-    port: 7681
-    targetPort: 7681
-    nodePort: 30086
-  - name: ssh
-    port: 22
-    targetPort: 22
-    nodePort: 30024
+    - name: ttyd
+      port: 7681
+      targetPort: 7681
+      nodePort: 30086
 ---
 apiVersion: v1
 kind: Service
@@ -425,11 +323,7 @@ spec:
   selector:
     app: linux-sandbox-debian
   ports:
-  - name: ttyd
-    port: 7681
-    targetPort: 7681
-    nodePort: 30087
-  - name: ssh
-    port: 22
-    targetPort: 22
-    nodePort: 30025
+    - name: ttyd
+      port: 7681
+      targetPort: 7681
+      nodePort: 30087
