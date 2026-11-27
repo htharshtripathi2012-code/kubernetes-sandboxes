@@ -33,7 +33,7 @@ data:
       cp /etc/sandbox-config/tmux.conf /root/.tmux.conf
     fi
     cd /workspace
-    exec ttyd -W -p 7681 bash --rcfile /etc/sandbox-config/bashrc -i
+    exec ttyd -W -i 0.0.0.0 -p 7681 bash --rcfile /etc/sandbox-config/bashrc -i
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
