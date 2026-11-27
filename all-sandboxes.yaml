@@ -32,6 +32,7 @@ data:
     if [[ ! -e /root/.tmux.conf ]]; then
       cp /etc/sandbox-config/tmux.conf /root/.tmux.conf
     fi
+    cd /workspace
     exec ttyd -W -p 7681 bash --rcfile /etc/sandbox-config/bashrc -i
 ---
 apiVersion: v1
